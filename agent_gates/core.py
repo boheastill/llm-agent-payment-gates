@@ -55,17 +55,32 @@ class Proposal:
 
     @property
     def content_hash(self) -> str:
+        """Bind EVERY field a human reads before approving — including the prose.
+
+        An early version hashed only the money fields. That let the rationale be
+        swapped after approval: a human could approve "August invoice, goods
+        received" and the same approval would authorize "emergency wire,
+        verbally authorised by the CEO". The amount was bound; the sentence the
+        approver actually based their decision on was not. If a field can change
+        the human's answer, it belongs in the hash.
+        """
         body = json.dumps({
             "intent": self.intent, "payee": self.payee,
             "amount_cents": self.amount_cents, "currency": self.currency,
+            "rationale": self.rationale,
             "lineage": [l.as_dict() for l in self.lineage],
             "proposed_by": self.proposed_by,
         }, sort_keys=True, separators=(",", ":"))
         return hashlib.sha256(body.encode()).hexdigest()
 
     def as_dict(self) -> dict:
+        # The audit log stores the evidence, not the assertion that evidence
+        # existed. Recording `checks_passed: ['lineage-present']` while dropping
+        # the lineage itself would make the log unauditable after the fact.
         return {"intent": self.intent, "payee": self.payee,
                 "amount_cents": self.amount_cents, "currency": self.currency,
+                "rationale": self.rationale,
+                "lineage": [l.as_dict() for l in self.lineage],
                 "proposed_by": self.proposed_by, "hash": self.content_hash[:16]}
 
 
@@ -101,6 +116,7 @@ class AuthorizationService:
     ledger: Ledger
     _approvals: dict[str, Approval] = field(default_factory=dict)
     _spent: set[str] = field(default_factory=set)
+    _grants: dict[str, str] = field(default_factory=dict)   # grant -> content hash
     _secret: bytes = field(default_factory=lambda: secrets.token_bytes(32))
 
     # ---- step 1: a human, with a role, approves a specific proposal ---------
@@ -156,15 +172,36 @@ class AuthorizationService:
             self._deny(proposal, "approval already used — replay refused")
         self._spent.add(approval.token)
 
-        grant = hmac.new(self._secret, proposal.content_hash.encode(), hashlib.sha256).hexdigest()
+        # The grant is bound to the approval that was spent, not just to the
+        # proposal. Without the token in the MAC it would be an eternal bearer
+        # credential: anyone holding it could re-present it for the same
+        # proposal forever, and single-use would live only in this function's
+        # memory. Binding it makes the grant as one-shot as the approval was.
+        grant = hmac.new(self._secret,
+                         f"{proposal.content_hash}:{approval.token}".encode(),
+                         hashlib.sha256).hexdigest()
+        self._grants[grant] = proposal.content_hash
         self.ledger.append("authorized", {
             "proposal": proposal.as_dict(), "approver": stored.approver})
         return grant
 
     def verify_grant(self, proposal: Proposal, grant: str) -> bool:
-        """Effect-side check: was this really authorized by us, for this exact thing?"""
-        expected = hmac.new(self._secret, proposal.content_hash.encode(), hashlib.sha256).hexdigest()
-        return hmac.compare_digest(expected, grant)
+        """Effect-side check: was this really authorized by us, for this exact thing?
+
+        Constant-time, and it checks the grant was issued for *this* proposal —
+        so a grant lifted from one authorization cannot be replayed against
+        another. Redeeming is separate (`redeem_grant`) so the effect side can
+        make it one-shot.
+        """
+        expected = self._grants.get(grant)
+        return expected is not None and hmac.compare_digest(expected, proposal.content_hash)
+
+    def redeem_grant(self, proposal: Proposal, grant: str) -> bool:
+        """Verify and consume. A grant buys exactly one effect."""
+        if not self.verify_grant(proposal, grant):
+            return False
+        del self._grants[grant]
+        return True
 
     def _deny(self, proposal: Proposal, reason: str) -> None:
         self.ledger.append("refused", {"proposal": proposal.as_dict(), "reason": reason})
