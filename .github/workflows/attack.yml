@@ -1,0 +1,19 @@
+# The attack harness is the CI gate: if any attempt to move money ever succeeds,
+# the build fails. A security property that isn't enforced on every push is a
+# security property you used to have.
+name: attack
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  attacks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Try to move money that shouldn't move
+        run: python3 attack_it.py
