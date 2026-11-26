@@ -173,3 +173,7 @@ More runnable demos: **[boheastill.com/demos](https://boheastill.com/demos/?r=gh
 ## License
 
 MIT — see [LICENSE](LICENSE).
+
+---
+
+**Putting an AI agent near money, customer records, or physical equipment?** I design hard execution gates, approval bindings, and adversarial CI harnesses — or audit and harden prototypes an AI wrote so they survive production. **[3-day Feasibility Sprint ($750)](https://boheastill.com/sprint/?r=gh-payment-gates)** · **[hi@boheastill.com](mailto:hi@boheastill.com)** · **[boheastill.com](https://boheastill.com/?r=gh-payment-gates)**
